@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+    <title>Терминал</title>
+
+    <!-- xterm.css – стили терминала -->
+    <link rel="stylesheet"
+          href="https://cdn.jsdelivr.net/npm/@xterm/xterm@6.0.0/css/xterm.min.css" />
+
+    <!-- Основной xterm.js -->
+    <script src="https://cdn.jsdelivr.net/npm/@xterm/xterm@6.0.0/lib/xterm.min.js"></script>
+
+    <!-- Addon Fit – автоматическая подгонка размера -->
+    <script src="https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.8.0/lib/addon-fit.min.js"></script>
+
+    <!-- socket.io клиент -->
+    <script src="https://cdn.socket.io/4.8.3/socket.io.min.js"
+            integrity="sha384-kzavj5fiMwLKzzD1f8S7TeoVIEi7uKHvbTA3ueZkrzYq75pNQUiUi6Dy98Q3fxb0"
+            crossorigin="anonymous"></script>
+
+    <style>
+        html, body {
+            margin: 0;
+            padding: 0;
+            height: 100%;
+            font-family: monospace;
+            background: #000;
+            color: #0f0;
+        }
+        #terminal {
+            width: 100%;
+            height: 100vh;
+            padding: 8px;
+            box-sizing: border-box;
+        }
+        .terminal-container {
+            height: 100%;
+            background: #1e1e1e;
+        }
+    </style>
+</head>
+<body>
+    <button>
+        <a href="/">Назад</a>
+    </button>
+
+<div class="terminal-container">
+    <div id="terminal"></div>
+</div>
+
+<script>
+// Настраиваем терминал
+const term = new Terminal({
+    cursorBlink: true,
+    theme: {
+        background: '#1e1e1e',
+        foreground: '#d4d4d4',
+        cursor:     '#00ff00',
+        selection:  'rgba(0, 255, 0, 0.3)'
+    },
+    fontFamily: '"Cascadia Code", Consolas, "Courier New", monospace',
+    fontSize: 14,
+    lineHeight: 1.2,
+    allowTransparency: true
+});
+
+const fitAddon = new FitAddon();
+term.loadAddon(fitAddon);
+
+term.open(document.getElementById('terminal'));
+fitAddon.fit();
+
+// Подключаемся к namespace /pty
+const socket = io('/pty', {
+    transports: ['websocket'],   // стараемся сразу на ws
+    reconnection: true,
+    reconnectionAttempts: 5,
+    reconnectionDelay: 1000
+});
+
+socket.on('connect', () => {
+    term.writeln('\r\n\x1b[32mПодключено к PTY-серверу...\x1b[0m');
+    fitAddon.fit();  // на всякий случай
+});
+
+socket.on('pty-output', (data) => {
+    term.write(data);
+});
+
+socket.on('disconnect', () => {
+    term.writeln('\r\n\x1b[31mСоединение потеряно. Пытаемся переподключиться...\x1b[0m');
+});
+
+// Передаём ввод пользователя в сервер
+term.onData(data => {
+    socket.emit('pty-input', data);
+});
+
+// Обработка изменения размера окна
+term.onResize(({ cols, rows }) => {
+    socket.emit('resize', { cols, rows });
+});
+
+// Авто-подгонка при изменении размера окна браузера
+window.addEventListener('resize', () => {
+    fitAddon.fit();
+    // можно также отправить новый размер на сервер
+    const dims = fitAddon.proposeDimensions();
+    if (dims) {
+        socket.emit('resize', { cols: dims.cols, rows: dims.rows });
+    }
+});
+
+// Начальный размер передаём сразу после открытия
+setTimeout(() => {
+    const dims = fitAddon.proposeDimensions();
+    if (dims && socket.connected) {
+        socket.emit('resize', { cols: dims.cols, rows: dims.rows });
+    }
+}, 300);
+
+</script>
+</body>
+</html>
